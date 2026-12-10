@@ -87,6 +87,12 @@ export function initTeleprompter(): void {
   const editBtn = $("ftp-edit");
   const helpBtn = $("ftp-help");
   const clearBtn = $("ftp-clear");
+  const importFileBtn = $("ftp-import-file");
+  const exportFileBtn = $("ftp-export-file");
+  const fileInput = $<HTMLInputElement>("ftp-file-input");
+  const fileStatus = $("ftp-file-status");
+  const wakeLockPill = $("ftp-wakelock-pill");
+  const gamepadPill = $("ftp-gamepad-pill");
 
   // Sliders
   const speed = $<HTMLInputElement>("ftp-speed");
@@ -348,6 +354,90 @@ export function initTeleprompter(): void {
     rafId = requestAnimationFrame(tick);
   }
 
+  // ================= Screen Wake Lock API =================
+  // Keeps the monitor/phone screen awake during long takes; automatically
+  // released on pause, end-of-script, or return to editor, and re-acquired
+  // if the tab returns to foreground while still playing.
+  let wakeLock: WakeLockSentinel | null = null;
+
+  async function requestWakeLock(): Promise<void> {
+    if (!("wakeLock" in navigator) || wakeLock) return;
+    try {
+      const sentinel = await navigator.wakeLock.request("screen");
+      wakeLock = sentinel;
+      wakeLockPill?.classList.remove("hidden");
+      sentinel.addEventListener("release", () => {
+        if (wakeLock === sentinel) wakeLock = null;
+        wakeLockPill?.classList.add("hidden");
+      });
+    } catch {
+      /* battery saver / visibility restriction — degrade silently */
+    }
+  }
+
+  function releaseWakeLock(): void {
+    if (!wakeLock) return;
+    const s = wakeLock;
+    wakeLock = null;
+    wakeLockPill?.classList.add("hidden");
+    s.release().catch(() => {});
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && playing) {
+      void requestWakeLock();
+    }
+  });
+
+  // ================= Gamepad / Foot Pedal API =================
+  // Standard Gamepad polling for Bluetooth presentation remotes & USB foot pedals:
+  // Button 0 (A/Primary) = Play/Pause, Button 1 (B) = Restart,
+  // D-Pad Up/Down (12/13) or Bumpers (4/5) = Speed ±10 WPM.
+  let gamepadActive = false;
+  let gamepadRaf = 0;
+  let prevButtons: boolean[] = [];
+
+  function pollGamepad(): void {
+    if (!gamepadActive) return;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pad = Array.from(pads).find((p) => p && p.connected) ?? null;
+    if (!pad) {
+      gamepadActive = false;
+      gamepadPill?.classList.add("hidden");
+      prevButtons = [];
+      return;
+    }
+    const pressed = pad.buttons.map((b) => b.pressed);
+    const justPressed = (idx: number): boolean => !!pressed[idx] && !prevButtons[idx];
+    if (!prompter?.classList.contains("hidden")) {
+      if (justPressed(0)) togglePlay();
+      else if (justPressed(1)) restart();
+      else if (justPressed(12) || justPressed(5)) nudgeSpeed(10);
+      else if (justPressed(13) || justPressed(4)) nudgeSpeed(-10);
+    }
+    prevButtons = pressed;
+    gamepadRaf = requestAnimationFrame(pollGamepad);
+  }
+
+  if ("getGamepads" in navigator) {
+    window.addEventListener("gamepadconnected", () => {
+      gamepadPill?.classList.remove("hidden");
+      if (!gamepadActive) {
+        gamepadActive = true;
+        gamepadRaf = requestAnimationFrame(pollGamepad);
+      }
+    });
+    window.addEventListener("gamepaddisconnected", () => {
+      const anyLeft = Array.from(navigator.getGamepads()).some((p) => p && p.connected);
+      if (!anyLeft) {
+        gamepadActive = false;
+        cancelAnimationFrame(gamepadRaf);
+        gamepadPill?.classList.add("hidden");
+        prevButtons = [];
+      }
+    });
+  }
+
   function play(): void {
     if (playing) return;
     endcard?.classList.add("hidden");
@@ -357,6 +447,7 @@ export function initTeleprompter(): void {
     if (playLabel) playLabel.textContent = "Pause";
     playBtn?.classList.add("is-active");
     rafId = requestAnimationFrame(tick);
+    void requestWakeLock();
     // Arm OS media keys so the user can control the scroll while focused on their
     // recording app (PiP scenario). Safe to call repeatedly; only the first call
     // creates the silent audio. play() is reached from button/Start gestures.
@@ -367,6 +458,7 @@ export function initTeleprompter(): void {
   function pause(): void {
     playing = false;
     cancelAnimationFrame(rafId);
+    releaseWakeLock();
     statusBadge?.classList.remove("hidden");
     if (playLabel) playLabel.textContent = "Play";
     playBtn?.classList.remove("is-active");
@@ -873,7 +965,87 @@ export function initTeleprompter(): void {
     scriptBox.value = "";
     lsSet(LS.script, "");
     updateMeta();
+    if (fileStatus) fileStatus.textContent = "Saved locally in this browser";
     scriptBox.focus();
+  });
+
+  // ---- Local file open/save (File System Access API with clean fallback) ----
+  interface FsPickerWindow {
+    showOpenFilePicker?: (opts?: unknown) => Promise<Array<{ getFile(): Promise<File> }>>;
+    showSaveFilePicker?: (opts?: unknown) => Promise<{
+      name: string;
+      createWritable(): Promise<{ write(data: string): Promise<void>; close(): Promise<void> }>;
+    }>;
+  }
+
+  function loadTextIntoEditor(text: string, filename: string): void {
+    if (!scriptBox) return;
+    scriptBox.value = text;
+    lsSet(LS.script, text);
+    updateMeta();
+    if (fileStatus) fileStatus.textContent = `Loaded ${filename}`;
+  }
+
+  importFileBtn?.addEventListener("click", async () => {
+    const fsWin = window as unknown as FsPickerWindow;
+    if (typeof fsWin.showOpenFilePicker === "function") {
+      try {
+        const [handle] = await fsWin.showOpenFilePicker({
+          multiple: false,
+          types: [
+            {
+              description: "Script files (.txt, .md)",
+              accept: { "text/plain": [".txt", ".md", ".markdown"] },
+            },
+          ],
+        });
+        const file = await handle.getFile();
+        loadTextIntoEditor(await file.text(), file.name);
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      }
+    }
+    fileInput?.click();
+  });
+
+  fileInput?.addEventListener("change", async () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    loadTextIntoEditor(await file.text(), file.name);
+    fileInput.value = "";
+  });
+
+  exportFileBtn?.addEventListener("click", async () => {
+    const text = scriptBox.value;
+    if (!text.trim()) {
+      scriptBox.focus();
+      return;
+    }
+    const fsWin = window as unknown as FsPickerWindow;
+    if (typeof fsWin.showSaveFilePicker === "function") {
+      try {
+        const handle = await fsWin.showSaveFilePicker({
+          suggestedName: "teleprompter-script.txt",
+          types: [{ description: "Plain text", accept: { "text/plain": [".txt"] } }],
+        });
+        const writable = await handle.createWritable();
+        await writable.write(text);
+        await writable.close();
+        if (fileStatus) fileStatus.textContent = `Saved ${handle.name}`;
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      }
+    }
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "teleprompter-script.txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (fileStatus) fileStatus.textContent = "Downloaded teleprompter-script.txt";
   });
 
   startBtn?.addEventListener("click", showPrompter);

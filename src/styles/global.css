@@ -100,6 +100,119 @@ a {
 }
 
 /* ============================================================
+   /app — studio editor shell & control dock
+   ============================================================ */
+.ftp-editor-shell {
+  border-radius: 0.875rem;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg-subtle);
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+.ftp-editor-shell:focus-within {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+.ftp-editor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.625rem 0.875rem;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+}
+.ftp-editor-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg-subtle);
+  color: var(--color-fg-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  padding: 0.3rem 0.6rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.ftp-editor-action:hover {
+  background-color: var(--color-bg-muted);
+  color: var(--color-fg);
+  border-color: var(--color-border-strong);
+}
+.ftp-textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  border: 0;
+  background-color: transparent;
+  padding: 1rem 1.125rem;
+  font-size: 1rem;
+  line-height: 1.65;
+  color: var(--color-fg);
+  outline: none;
+  field-sizing: content;
+  min-height: 14rem;
+  max-height: 60vh;
+}
+.ftp-editor-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.875rem;
+  border-top: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+  font-size: 0.75rem;
+  color: var(--color-fg-muted);
+}
+.ftp-dock {
+  border-radius: 0.875rem;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg-subtle);
+  padding: 0.75rem;
+}
+.ftp-settings-card {
+  border-radius: 0.875rem;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg-subtle);
+  padding: 1.125rem 1.25rem;
+}
+.ftp-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.ftp-status-strip:empty,
+.ftp-status-strip:not(:has(.ftp-meta-pill:not(.hidden))) {
+  margin-top: 0;
+}
+.ftp-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--color-success) 35%, var(--color-border));
+  background-color: color-mix(in srgb, var(--color-success) 10%, var(--color-bg));
+  color: var(--color-fg);
+  font-size: 0.72rem;
+  font-weight: 500;
+  padding: 0.18rem 0.6rem;
+}
+.ftp-control-btn:focus-visible,
+.ftp-editor-action:focus-visible,
+.ftp-range:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* ============================================================
    /app — progress bar (position through the script)
    ============================================================ */
 .ftp-progress-track {
