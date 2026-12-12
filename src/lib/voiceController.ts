@@ -33,6 +33,7 @@ export interface VoiceControllerCallbacks {
 export interface VoiceController {
   start(enginePref: VoiceEngineId): Promise<boolean>;
   stop(): void;
+  resetTranscript(): void;
   dispose(): void;
   isListening(): boolean;
 }
@@ -169,6 +170,7 @@ export function createVoiceController(
 ): VoiceController {
   let listening = false;
   let activeBackend: "native" | "worker" | null = null;
+  let startGeneration = 0; // monotonic token to cancel stale async start() calls
 
   // Native on-device SpeechRecognition state
   let nativeRec: OnDeviceSpeechRecognition | null = null;
@@ -178,6 +180,7 @@ export function createVoiceController(
   // Local ONNX Worker + Mic state
   let worker: Worker | null = null;
   let workerReadyModel = "";
+  let workerLoadingModel = "";
   let workerDevice = "";
   let workerInitPromise: Promise<void> | null = null;
   let pendingTranscribe:
@@ -212,7 +215,7 @@ export function createVoiceController(
     if (worker && workerReadyModel === modelHfId) {
       return Promise.resolve();
     }
-    if (workerInitPromise && workerReadyModel === modelHfId) {
+    if (workerInitPromise && workerLoadingModel === modelHfId) {
       return workerInitPromise;
     }
 
@@ -220,10 +223,23 @@ export function createVoiceController(
       worker = new Worker(`/voice-worker.js?v=${WORKER_VERSION}`, {
         type: "module",
       });
+    } else {
+      worker.onmessage = null;
     }
 
+    workerLoadingModel = modelHfId;
     workerInitPromise = new Promise<void>((resolve, reject) => {
       if (!worker) return reject(new Error("Worker unavailable"));
+      const cleanup = () => {
+        worker?.removeEventListener("message", onMsg);
+        worker?.removeEventListener("error", onErr);
+      };
+      const onErr = (ev: ErrorEvent) => {
+        cleanup();
+        workerLoadingModel = "";
+        workerInitPromise = null;
+        reject(new Error(ev.message || "Failed to load speech worker"));
+      };
       const onMsg = (e: MessageEvent) => {
         const d = e.data || {};
         if (d.type === "loading") {
@@ -235,17 +251,20 @@ export function createVoiceController(
           });
         } else if (d.type === "ready") {
           workerReadyModel = d.model || modelHfId;
+          workerLoadingModel = "";
           workerDevice = d.device || "wasm";
-          worker?.removeEventListener("message", onMsg);
+          cleanup();
           wireWorkerRuntime();
           resolve();
         } else if (d.type === "error") {
-          worker?.removeEventListener("message", onMsg);
+          cleanup();
+          workerLoadingModel = "";
           workerInitPromise = null;
           reject(new Error(d.message || "Model load failed"));
         }
       };
       worker.addEventListener("message", onMsg);
+      worker.addEventListener("error", onErr);
       worker.postMessage({
         type: "init",
         model: modelHfId,
@@ -334,8 +353,10 @@ export function createVoiceController(
 
   async function startWorkerMic(
     modelId: Exclude<VoiceEngineId, "auto" | "native">,
+    gen: number,
   ): Promise<boolean> {
     if (!navigator.mediaDevices?.getUserMedia) {
+      if (gen !== startGeneration) return false;
       cb.onStatus({
         state: "error",
         label: "Microphone unavailable",
@@ -353,8 +374,9 @@ export function createVoiceController(
 
     // Request mic permission inside the user gesture before long model download,
     // or right after if already cached, so browsers never drop gesture activation.
+    let acquiredStream: MediaStream;
     try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({
+      acquiredStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: false,
           autoGainControl: false,
@@ -364,6 +386,7 @@ export function createVoiceController(
         video: false,
       });
     } catch (err) {
+      if (gen !== startGeneration) return false;
       const msg =
         err instanceof DOMException && err.name === "NotAllowedError"
           ? "Microphone permission was denied. Allow mic access or switch back to Auto-scroll."
@@ -372,15 +395,27 @@ export function createVoiceController(
       return false;
     }
 
+    if (gen !== startGeneration) {
+      for (const t of acquiredStream.getTracks()) t.stop();
+      return false;
+    }
+    mediaStream = acquiredStream;
+
     try {
       await ensureWorker(spec.hfId);
     } catch (err) {
+      if (gen !== startGeneration) return false;
       stopMicAudio();
       cb.onStatus({
         state: "error",
         label: "Local AI load failed",
         detail: (err as Error)?.message || String(err),
       });
+      return false;
+    }
+
+    if (gen !== startGeneration) {
+      stopMicAudio();
       return false;
     }
 
@@ -392,6 +427,10 @@ export function createVoiceController(
     audioCtx = new AudioCtx({ sampleRate: 16_000 });
     if (audioCtx.state === "suspended") {
       await audioCtx.resume().catch(() => {});
+    }
+    if (gen !== startGeneration || !mediaStream || !audioCtx) {
+      stopMicAudio();
+      return false;
     }
     sourceNode = audioCtx.createMediaStreamSource(mediaStream);
     processor = audioCtx.createScriptProcessor(4096, 1, 1);
@@ -434,15 +473,17 @@ export function createVoiceController(
     return true;
   }
 
-  async function startNativeOnDevice(): Promise<boolean> {
+  async function startNativeOnDevice(gen: number): Promise<boolean> {
     const Ctor = getSpeechCtor();
     const lang = navigator.language && /^[a-z]{2}(-[A-Z]{2})?$/.test(navigator.language)
       ? navigator.language
       : "en-US";
     const avail = await probeNativeOnDeviceSpeech(lang);
+    if (gen !== startGeneration) return false;
     const effectiveLang = avail !== "unavailable" ? lang : "en-US";
     const effectiveAvail =
       avail !== "unavailable" ? avail : await probeNativeOnDeviceSpeech("en-US");
+    if (gen !== startGeneration) return false;
 
     if (!Ctor || effectiveAvail === "unavailable") {
       return false;
@@ -465,12 +506,14 @@ export function createVoiceController(
             ),
           ),
         ]);
+        if (gen !== startGeneration) return false;
         if (!installed) return false;
       } catch {
         return false;
       }
     }
 
+    if (gen !== startGeneration) return false;
     const rec = new Ctor();
     rec.continuous = true;
     rec.interimResults = true;
@@ -585,6 +628,7 @@ export function createVoiceController(
   }
 
   function stop(): void {
+    startGeneration += 1;
     listening = false;
     activeBackend = null;
     if (nativeRestartTimer !== null) {
@@ -610,29 +654,36 @@ export function createVoiceController(
     }
   }
 
+  function resetTranscript(): void {
+    nativeFinalTail = "";
+    rolling.reset();
+    lastNonSilentMs = performance.now();
+  }
+
   async function start(enginePref: VoiceEngineId): Promise<boolean> {
     stop();
+    const gen = startGeneration;
 
     if (enginePref === "native") {
-      const ok = await startNativeOnDevice();
-      if (ok) return true;
+      const ok = await startNativeOnDevice(gen);
+      if (ok || gen !== startGeneration) return ok;
       cb.onStatus({
         state: "loading",
         label: "Browser on-device unavailable",
         detail: "Falling back to local Moonshine Tiny model…",
       });
-      return startWorkerMic("moonshine-tiny");
+      return startWorkerMic("moonshine-tiny", gen);
     }
 
     if (enginePref === "auto") {
       // Try browser's built-in strictly-on-device speech first (zero download),
       // then fall back seamlessly to Moonshine Tiny local ONNX model.
-      const nativeOk = await startNativeOnDevice();
-      if (nativeOk) return true;
-      return startWorkerMic("moonshine-tiny");
+      const nativeOk = await startNativeOnDevice(gen);
+      if (nativeOk || gen !== startGeneration) return nativeOk;
+      return startWorkerMic("moonshine-tiny", gen);
     }
 
-    return startWorkerMic(enginePref);
+    return startWorkerMic(enginePref, gen);
   }
 
   function dispose(): void {
@@ -646,6 +697,7 @@ export function createVoiceController(
       }
       worker = null;
       workerReadyModel = "";
+      workerLoadingModel = "";
       workerInitPromise = null;
     }
   }
@@ -653,6 +705,7 @@ export function createVoiceController(
   return {
     start,
     stop,
+    resetTranscript,
     dispose,
     isListening: () => listening,
   };

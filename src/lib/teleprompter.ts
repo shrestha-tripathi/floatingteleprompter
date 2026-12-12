@@ -661,6 +661,7 @@ export function initTeleprompter(): void {
     wordPosition = 0;
     voiceTargetWord = 0;
     voiceTargetOffset = 0;
+    voice.resetTranscript();
     updateWordPaint();
     lastTs = 0;
     offset = readingMode === "words" ? wordScrollOffset(0, wordRows) : 0;

@@ -313,6 +313,17 @@ export function alignSpokenToScript(
   if (bestScore > 0 && bestOrigIdx > clampedCur) {
     return { nextIndex: bestOrigIdx, matched: true, score: bestScore };
   }
+
+  // Fallback for live streaming ASR: if the very last token is a partial word or
+  // filler ("uh", "um") that didn't match, retry once without that trailing token.
+  if (m >= 3) {
+    const trimmed = tail.slice(0, -1).join(" ");
+    return alignSpokenToScript(scriptNormWords, clampedCur, trimmed, {
+      ...opts,
+      tailWords: m - 1,
+    });
+  }
+
   return { nextIndex: clampedCur, matched: false, score: 0 };
 }
 

@@ -75,7 +75,6 @@ async function init(model = DEFAULT_MODEL, opts = {}) {
     self.postMessage({ type: "ready", model: currentModel, device: currentDevice });
     return;
   }
-  currentModel = model;
   const progress_callback = buildProgressCallback();
   const forceWasm = !!(opts && opts.forceDevice === "wasm");
 
@@ -84,7 +83,7 @@ async function init(model = DEFAULT_MODEL, opts = {}) {
   if (!forceWasm && typeof navigator !== "undefined" && "gpu" in navigator) {
     try {
       self.postMessage({ type: "loading", message: "Initializing WebGPU speech engine…" });
-      asr = await withTimeout(
+      const loaded = await withTimeout(
         pipeline("automatic-speech-recognition", model, {
           device: "webgpu",
           dtype: { encoder_model: "fp32", decoder_model_merged: "q4" },
@@ -93,6 +92,8 @@ async function init(model = DEFAULT_MODEL, opts = {}) {
         120_000,
         "WebGPU model load",
       );
+      asr = loaded;
+      currentModel = model;
       currentDevice = "webgpu";
       self.postMessage({ type: "ready", model: currentModel, device: "webgpu" });
       return;
@@ -106,13 +107,10 @@ async function init(model = DEFAULT_MODEL, opts = {}) {
     self.postMessage({ type: "loading", message: "Loading local speech model (WASM)…" });
   }
 
-  // WASM fallback: q8/q4 keeps heap small enough for mobile Safari & low-RAM laptops.
+  // WASM fallback: q4 keeps heap small enough for mobile Safari & low-RAM laptops.
   try {
-    const wasmDtype =
-      familyOf(model) === "moonshine"
-        ? { encoder_model: "q4", decoder_model_merged: "q4" }
-        : { encoder_model: "q4", decoder_model_merged: "q4" };
-    asr = await withTimeout(
+    const wasmDtype = { encoder_model: "q4", decoder_model_merged: "q4" };
+    const loaded = await withTimeout(
       pipeline("automatic-speech-recognition", model, {
         device: "wasm",
         dtype: wasmDtype,
@@ -121,6 +119,8 @@ async function init(model = DEFAULT_MODEL, opts = {}) {
       180_000,
       "WASM model load",
     );
+    asr = loaded;
+    currentModel = model;
     currentDevice = "wasm";
     self.postMessage({ type: "ready", model: currentModel, device: "wasm" });
   } catch (wasmErr) {

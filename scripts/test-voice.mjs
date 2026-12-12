@@ -76,6 +76,19 @@ test('parsers default safely on corrupt localStorage values', () => {
   assert.equal(api.parseVoiceEngine('bogus'), 'auto');
 });
 
+test('alignment handles trailing partial word or filler token from live streaming ASR', () => {
+  const script = api.buildScriptWordIndex([
+    'Welcome', 'back', 'everyone,', 'today', 'we', 'are', 'shipping', 'voice', 'follow.',
+  ]);
+  const r = api.alignSpokenToScript(script, 0, 'welcome back everyone um');
+  assert.equal(r.matched, true);
+  assert.equal(r.nextIndex, 2);
+
+  const r2 = api.alignSpokenToScript(script, r.nextIndex, 'today we are shipp');
+  assert.equal(r2.matched, true);
+  assert.equal(r2.nextIndex, 6);
+});
+
 test('app UI exposes opt-in Voice Follow controls and privacy copy', () => {
   const html = readFileSync(new URL('../src/pages/app.astro', import.meta.url), 'utf8');
   assert.match(html, /id="ftp-driver-auto"[^>]*type="radio"[^>]*name="ftp-scroll-driver"[^>]*checked/);
