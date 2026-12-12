@@ -157,13 +157,48 @@ const webAppSchema = {
           <button id="ftp-help" type="button" class="ftp-control-btn" aria-keyshortcuts="?" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
         </div>
         <div id="ftp-status-strip" class="ftp-status-strip" aria-live="polite">
+          <span id="ftp-voice-pill" class="ftp-meta-pill ftp-voice-pill hidden" title="Local on-device voice following active">Voice follow</span>
           <span id="ftp-wakelock-pill" class="ftp-meta-pill hidden" title="Screen Wake Lock active while scrolling">Screen awake</span>
           <span id="ftp-gamepad-pill" class="ftp-meta-pill hidden" title="Bluetooth foot pedal or gamepad connected">Pedal / Gamepad ready</span>
         </div>
       </div>
 
       <div class="ftp-settings-card mx-auto mt-4 max-w-3xl">
+        {/* Scroll pacing: Auto-scroll (WPM) vs opt-in Local AI Voice Follow */}
         <fieldset class="border-0 p-0 m-0">
+          <legend class="text-sm font-semibold text-[var(--color-fg)] mb-2">Scroll pacing</legend>
+          <div class="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+            <label class="flex min-h-11 cursor-pointer items-center gap-2">
+              <input id="ftp-driver-auto" type="radio" name="ftp-scroll-driver" value="auto" checked class="size-4 accent-[var(--color-accent)]" />
+              Auto-scroll (WPM)
+            </label>
+            <label class="flex min-h-11 cursor-pointer items-center gap-2">
+              <input id="ftp-driver-voice" type="radio" name="ftp-scroll-driver" value="voice" class="size-4 accent-[var(--color-accent)]" />
+              Voice follow (local AI, opt-in)
+            </label>
+          </div>
+          <div id="ftp-voice-panel" class="ftp-voice-panel mt-2.5" hidden>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label for="ftp-voice-engine" class="text-xs font-medium text-[var(--color-fg-muted)]">
+                On-device speech engine
+              </label>
+              <select id="ftp-voice-engine" class="ftp-select">
+                <option value="auto">Auto (Browser on-device → Moonshine Tiny)</option>
+                <option value="native">Browser built-in on-device (0 MB)</option>
+                <option value="moonshine-tiny">Moonshine Tiny — English (~27 MB)</option>
+                <option value="whisper-tiny">Whisper Tiny — 99 languages (~39 MB)</option>
+              </select>
+            </div>
+            <p id="ftp-voice-status" class="mt-2 text-sm text-[var(--color-fg-muted)]" aria-live="polite">
+              Audio stays 100% on this device — microphone starts only when you press Play.
+            </p>
+            <div id="ftp-voice-progress-wrap" class="ftp-progress-track mt-2 hidden">
+              <div id="ftp-voice-progress" class="ftp-progress-fill"></div>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="mt-5 border-0 border-t border-[var(--color-border)] p-0 pt-5 m-0">
           <legend class="text-sm font-semibold text-[var(--color-fg)] mb-2">Reading style</legend>
           <div class="flex flex-wrap gap-x-6 gap-y-2 text-sm">
             <label class="flex min-h-11 cursor-pointer items-center gap-2">
@@ -180,7 +215,7 @@ const webAppSchema = {
             Colour text above the guide orange
           </label>
           <p class="mt-1.5 text-sm text-[var(--color-fg-muted)]">
-            Word highlighting paints words orange in reading order at your selected WPM. No microphone or voice tracking.
+            Word highlighting paints words orange in reading order — paced by WPM in Auto-scroll, or by your voice when Voice follow is enabled.
           </p>
         </fieldset>
 

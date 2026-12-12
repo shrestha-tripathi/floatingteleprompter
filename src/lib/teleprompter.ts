@@ -21,6 +21,8 @@ const LS = {
   countdown: "ftp:countdown",
   readingMode: "ftp:reading-mode",
   colourRead: "ftp:colour-read",
+  scrollDriver: "ftp:scroll-driver",
+  voiceEngine: "ftp:voice-engine",
 };
 
 function lsGet(key: string, fallback: string): string {
@@ -53,6 +55,20 @@ function getDocPiP(): DocumentPiP | null {
 
 import { registerWebMcpTools, text as mcpText } from "./webmcp";
 import { parseReadingMode, tokenizeScript, paintedWordCount, wordRowOffsets, wordScrollOffset, type ReadingMode } from "./reading";
+import {
+  alignSpokenToScript,
+  buildScriptWordIndex,
+  parseScrollDriver,
+  parseVoiceEngine,
+  type ScrollDriver,
+  type VoiceEngineId,
+} from "./voiceFollow";
+import {
+  createVoiceController,
+  isLocalModelCached,
+  probeNativeOnDeviceSpeech,
+  type VoiceStatus,
+} from "./voiceController";
 
 export function initTeleprompter(): void {
   const editor = $("ftp-editor");
@@ -93,6 +109,14 @@ export function initTeleprompter(): void {
   const fileStatus = $("ftp-file-status");
   const wakeLockPill = $("ftp-wakelock-pill");
   const gamepadPill = $("ftp-gamepad-pill");
+  const voicePill = $("ftp-voice-pill");
+  const driverAuto = $<HTMLInputElement>("ftp-driver-auto");
+  const driverVoice = $<HTMLInputElement>("ftp-driver-voice");
+  const voicePanel = $("ftp-voice-panel");
+  const voiceEngineSelect = $<HTMLSelectElement>("ftp-voice-engine");
+  const voiceStatusEl = $("ftp-voice-status");
+  const voiceProgressWrap = $("ftp-voice-progress-wrap");
+  const voiceProgressBar = $("ftp-voice-progress");
 
   // Sliders
   const speed = $<HTMLInputElement>("ftp-speed");
@@ -121,7 +145,12 @@ export function initTeleprompter(): void {
   let textHeight = 1; // rendered height of the script text (excl. padding)
   let readingMode: ReadingMode = parseReadingMode(lsGet(LS.readingMode, "guide"));
   let colourRead = lsGet(LS.colourRead, "0") === "1";
+  let scrollDriver: ScrollDriver = parseScrollDriver(lsGet(LS.scrollDriver, "auto"));
+  let voiceEngine: VoiceEngineId = parseVoiceEngine(lsGet(LS.voiceEngine, "auto"));
   let wordPosition = 0; // fractional words elapsed, independent of viewport reflow
+  let voiceTargetWord = 0; // smoothed target word index when scrollDriver === "voice"
+  let voiceTargetOffset = 0; // smoothed target Y offset for guide mode in voice follow
+  let scriptNormWords: string[] = [];
   let wordNodes: HTMLSpanElement[] = [];
   let wordRows: number[] = [];
   let paintedCount = 0;
@@ -163,10 +192,13 @@ export function initTeleprompter(): void {
     wordNodes = [];
     wordRows = [];
     paintedCount = 0;
+    const tokens = tokenizeScript(content);
+    const rawWords = tokens.filter((t) => t.word).map((t) => t.text);
+    scriptNormWords = text.trim().length ? buildScriptWordIndex(rawWords) : [];
     if (readingMode === "words") {
       const doc = track.ownerDocument;
       const fragment = doc.createDocumentFragment();
-      for (const token of tokenizeScript(content)) {
+      for (const token of tokens) {
         if (!token.word) {
           fragment.appendChild(doc.createTextNode(token.text));
           continue;
@@ -212,10 +244,14 @@ export function initTeleprompter(): void {
       : offset / Math.max(1, maxOffset);
     readingMode = mode;
     wordPosition = Math.min(currentWordCount(), Math.max(0, ratio * currentWordCount()));
+    voiceTargetWord = wordPosition;
     syncReadingStyle();
     renderScript();
     applyTypography();
-    if (recomputeBounds() && readingMode === "guide") offset = Math.min(1, ratio) * maxOffset;
+    if (recomputeBounds() && readingMode === "guide") {
+      offset = Math.min(1, ratio) * maxOffset;
+      voiceTargetOffset = offset;
+    }
     applyTransform();
     updateProgress();
     lsSet(LS.readingMode, mode);
@@ -278,7 +314,13 @@ export function initTeleprompter(): void {
   function remeasureNow(): void {
     const prevRatio = maxOffset > 0 ? offset / maxOffset : 0;
     if (!recomputeBounds()) return; // not laid out yet — a later trigger retries
-    if (readingMode === "guide") offset = Math.min(maxOffset, Math.max(0, prevRatio * maxOffset));
+    if (readingMode === "guide") {
+      offset = Math.min(maxOffset, Math.max(0, prevRatio * maxOffset));
+      if (scrollDriver === "voice") {
+        const denom = Math.max(1, scriptNormWords.length - 1);
+        voiceTargetOffset = Math.min(maxOffset, (voiceTargetWord / denom) * maxOffset);
+      }
+    }
     applyTransform();
     updateProgress();
   }
@@ -325,14 +367,155 @@ export function initTeleprompter(): void {
     const remainingSec = wordsMode
       ? Math.max(0, wordNodes.length - wordPosition) * 60 / Number(speed?.value ?? 130)
       : (pps > 0 ? remainingPx / pps : 0);
-    if (timeEl) timeEl.textContent = fmtTime(remainingSec);
+    if (timeEl) {
+      timeEl.textContent = scrollDriver === "voice"
+        ? `${Math.round(ratio * 100)}% read`
+        : fmtTime(remainingSec);
+    }
+  }
+
+  // ================= Opt-in Local AI Voice Follow =================
+  function renderVoiceStatus(status: VoiceStatus): void {
+    if (voiceStatusEl) {
+      voiceStatusEl.textContent = status.detail
+        ? `${status.label} — ${status.detail}`
+        : status.label;
+    }
+    if (voiceProgressWrap && voiceProgressBar) {
+      if (status.state === "loading" && typeof status.progress === "number") {
+        voiceProgressWrap.classList.remove("hidden");
+        voiceProgressBar.style.width = `${Math.round(Math.min(1, Math.max(0, status.progress)) * 100)}%`;
+      } else {
+        voiceProgressWrap.classList.add("hidden");
+      }
+    }
+    if (voicePill) {
+      const active = scrollDriver === "voice" && (status.state === "listening" || status.state === "loading");
+      voicePill.classList.toggle("hidden", !active);
+      if (status.state === "loading") voicePill.textContent = "Loading voice AI…";
+      else if (status.state === "listening") voicePill.textContent = status.engineLabel ? `Voice: ${status.engineLabel}` : "Voice listening";
+    }
+    if (status.state === "error" && playing && scrollDriver === "voice") {
+      pause();
+    }
+  }
+
+  const voice = createVoiceController({
+    onTranscript(spokenText) {
+      if (!playing || scrollDriver !== "voice" || !scriptNormWords.length) return;
+      const curIdx = Math.floor(voiceTargetWord);
+      const res = alignSpokenToScript(scriptNormWords, curIdx, spokenText);
+      if (!res.matched) return;
+      voiceTargetWord = res.nextIndex;
+      if (readingMode === "guide") {
+        const denom = Math.max(1, scriptNormWords.length - 1);
+        voiceTargetOffset = Math.min(maxOffset, (voiceTargetWord / denom) * maxOffset);
+      }
+    },
+    onStatus: renderVoiceStatus,
+  });
+
+  function syncScrollDriverUi(): void {
+    const isVoice = scrollDriver === "voice";
+    if (driverAuto) driverAuto.checked = !isVoice;
+    if (driverVoice) driverVoice.checked = isVoice;
+    if (voicePanel) voicePanel.hidden = !isVoice;
+    if (voiceEngineSelect) voiceEngineSelect.value = voiceEngine;
+    if (!isVoice) {
+      voicePill?.classList.add("hidden");
+      voiceProgressWrap?.classList.add("hidden");
+    }
+  }
+
+  async function refreshVoiceHint(): Promise<void> {
+    if (!voiceStatusEl || scrollDriver !== "voice" || voice.isListening()) return;
+    const [nativeStatus, cached] = await Promise.all([
+      probeNativeOnDeviceSpeech(),
+      isLocalModelCached(),
+    ]);
+    if (voice.isListening()) return;
+    if (voiceEngine === "native" || (voiceEngine === "auto" && nativeStatus !== "unavailable")) {
+      voiceStatusEl.textContent =
+        nativeStatus === "available"
+          ? "Browser built-in on-device speech is ready (0 MB download). Press Play to start listening."
+          : nativeStatus === "downloadable" || nativeStatus === "downloading"
+            ? "Browser on-device speech pack available (installs on Play). Falls back to Moonshine Tiny if unavailable."
+            : "Browser on-device speech unavailable here — will use Moonshine Tiny (~27 MB, cached locally).";
+      return;
+    }
+    voiceStatusEl.textContent = cached
+      ? "Local speech model cached in this browser — press Play to start listening privately."
+      : "Audio stays 100% on this device — model downloads once on Play and caches locally.";
+  }
+
+  function setScrollDriver(next: ScrollDriver): void {
+    if (next === scrollDriver) return;
+    const wasPlaying = playing;
+    if (scrollDriver === "voice") voice.stop();
+    scrollDriver = next;
+    lsSet(LS.scrollDriver, next);
+    syncScrollDriverUi();
+    // Sync voice targets to current visual position so switching mid-script never jumps.
+    if (readingMode === "words") {
+      voiceTargetWord = wordPosition;
+    } else {
+      const ratio = maxOffset > 0 ? offset / maxOffset : 0;
+      voiceTargetWord = ratio * Math.max(0, scriptNormWords.length - 1);
+      voiceTargetOffset = offset;
+    }
+    if (next === "voice") {
+      void refreshVoiceHint();
+      if (wasPlaying) void voice.start(voiceEngine);
+    }
+    updateProgress();
   }
 
   function tick(ts: number): void {
     if (!playing) return;
     if (!lastTs) lastTs = ts;
-    const dt = (ts - lastTs) / 1000;
+    const dt = Math.min(0.1, (ts - lastTs) / 1000);
     lastTs = ts;
+    const smooth = 1 - Math.exp(-8 * dt);
+
+    if (scrollDriver === "voice") {
+      const totalWords = readingMode === "words" ? wordNodes.length : scriptNormWords.length;
+      if (readingMode === "words") {
+        const targetPos = Math.min(wordNodes.length, voiceTargetWord);
+        wordPosition += (targetPos - wordPosition) * smooth;
+        if (Math.abs(targetPos - wordPosition) < 0.02) wordPosition = targetPos;
+        updateWordPaint();
+        const targetY = wordScrollOffset(wordPosition, wordRows);
+        offset += (targetY - offset) * smooth;
+      } else {
+        offset += (voiceTargetOffset - offset) * smooth;
+        if (Math.abs(voiceTargetOffset - offset) < 0.25) offset = voiceTargetOffset;
+      }
+      const atEnd =
+        totalWords > 0 &&
+        voiceTargetWord >= totalWords - 1 &&
+        (readingMode === "words"
+          ? wordPosition >= totalWords - 1.05
+          : offset >= maxOffset - 1);
+      if (atEnd) {
+        if (readingMode === "words") {
+          wordPosition = wordNodes.length;
+          updateWordPaint();
+          offset = wordScrollOffset(wordPosition, wordRows);
+        } else {
+          offset = maxOffset;
+        }
+        applyTransform();
+        updateProgress();
+        pause();
+        endcard?.classList.remove("hidden");
+        return;
+      }
+      applyTransform();
+      updateProgress();
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+
     if (readingMode === "words") {
       wordPosition = Math.min(wordNodes.length, wordPosition + Number(speed?.value ?? 130) * dt / 60);
       updateWordPaint();
@@ -448,6 +631,9 @@ export function initTeleprompter(): void {
     playBtn?.classList.add("is-active");
     rafId = requestAnimationFrame(tick);
     void requestWakeLock();
+    if (scrollDriver === "voice") {
+      void voice.start(voiceEngine);
+    }
     // Arm OS media keys so the user can control the scroll while focused on their
     // recording app (PiP scenario). Safe to call repeatedly; only the first call
     // creates the silent audio. play() is reached from button/Start gestures.
@@ -458,6 +644,8 @@ export function initTeleprompter(): void {
   function pause(): void {
     playing = false;
     cancelAnimationFrame(rafId);
+    voice.stop();
+    voicePill?.classList.add("hidden");
     releaseWakeLock();
     statusBadge?.classList.remove("hidden");
     if (playLabel) playLabel.textContent = "Play";
@@ -471,6 +659,8 @@ export function initTeleprompter(): void {
 
   function restart(): void {
     wordPosition = 0;
+    voiceTargetWord = 0;
+    voiceTargetOffset = 0;
     updateWordPaint();
     lastTs = 0;
     offset = readingMode === "words" ? wordScrollOffset(0, wordRows) : 0;
@@ -946,6 +1136,8 @@ export function initTeleprompter(): void {
   if (width) width.value = lsGet(LS.width, "80");
   if (countdownToggle) countdownToggle.checked = lsGet(LS.countdown, "1") === "1";
   syncReadingStyle();
+  syncScrollDriverUi();
+  if (scrollDriver === "voice") void refreshVoiceHint();
   setMirror(mirrored);
 
   function syncSliderLabels(): void {
@@ -1097,6 +1289,23 @@ export function initTeleprompter(): void {
     recomputeBounds();
     lsSet(LS.width, width.value);
   });
+  driverAuto?.addEventListener("change", () => {
+    if (driverAuto.checked) setScrollDriver("auto");
+  });
+  driverVoice?.addEventListener("change", () => {
+    if (driverVoice.checked) setScrollDriver("voice");
+  });
+  voiceEngineSelect?.addEventListener("change", () => {
+    voiceEngine = parseVoiceEngine(voiceEngineSelect.value);
+    lsSet(LS.voiceEngine, voiceEngine);
+    if (playing && scrollDriver === "voice") {
+      void voice.start(voiceEngine);
+    } else {
+      void refreshVoiceHint();
+    }
+  });
+  window.addEventListener("beforeunload", () => voice.dispose());
+
   modeGuide?.addEventListener("change", () => {
     if (modeGuide.checked) setReadingMode("guide");
   });

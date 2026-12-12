@@ -5,6 +5,7 @@
 
 User-agent: *
 Allow: /
+Disallow: /voice-worker.js
 
 # Sitemap discovery
 Sitemap: https://floatingteleprompter.com/sitemap.xml
