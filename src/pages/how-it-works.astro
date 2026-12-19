@@ -39,15 +39,15 @@ const howToSchema = {
     <section class="mt-12 border-t border-[var(--color-border)] pt-8">
       <h2 class="text-2xl font-semibold">Ready for your next take?</h2>
       <p class="mt-4 text-[var(--color-fg-muted)]">Your script stays in your browser. No signup or script upload.</p>
-      <a href="/app/" class="mt-5 inline-block font-semibold">Open the teleprompter</a>
+      <a href="/app/" class="primary-action mt-5 inline-flex min-h-11 items-center px-5">Open the teleprompter</a>
     </section>
   </main>
   <Footer />
 </Layout>
 <style>
   .setup-guide h1, .setup-guide h2 { overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
-  .setup-guide a { text-decoration: underline; text-underline-offset: 4px; }
+  .setup-guide a:not(.primary-action) { text-decoration: underline; text-underline-offset: 4px; }
   .setup-guide a:focus-visible { outline: 3px solid var(--color-fg); outline-offset: 4px; }
-  .setup-guide a:hover { text-decoration-thickness: 2px; }
-  .setup-guide a:active { background: var(--color-bg-muted); }
+  .setup-guide a:not(.primary-action):hover { text-decoration-thickness: 2px; }
+  .setup-guide a:not(.primary-action):active { background: var(--color-bg-muted); }
 </style>

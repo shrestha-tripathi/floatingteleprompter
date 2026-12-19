@@ -21,7 +21,7 @@ const navLinks = [
   class="sticky top-0 z-50 border-b border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-bg)_85%,transparent)] backdrop-blur-md"
 >
   <nav
-    class="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6"
+    class="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6"
     aria-label="Primary"
   >
     <a
@@ -51,7 +51,8 @@ const navLinks = [
           <path d="m14 13 6 3.5-6 3.5V13Z"></path>
         </svg>
       </span>
-      <span>{compact ? site.shortName : site.name}</span>
+      <span class="sm:hidden">{site.shortName}</span>
+      <span class="hidden sm:inline">{compact ? site.shortName : site.name}</span>
     </a>
 
     <div class="flex items-center gap-1 sm:gap-2">
@@ -72,9 +73,10 @@ const navLinks = [
 
       <a
         href="/app/"
-        class="rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-semibold text-[var(--color-accent-fg)] transition-opacity hover:opacity-90"
+        class="primary-action inline-flex min-h-10 items-center whitespace-nowrap px-3 text-sm sm:px-4"
       >
-        {compact ? "Open app" : "Open teleprompter"}
+        <span class="sm:hidden">Open app</span>
+        <span class="hidden sm:inline">{compact ? "Open app" : "Open teleprompter"}</span>
       </a>
     </div>
   </nav>

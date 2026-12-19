@@ -31,6 +31,7 @@
   --color-accent: #ea580c;        /* orange-600 */
   --color-accent-strong: #c2410c; /* orange-700 */
   --color-accent-fg: #ffffff;
+  --primary-fill: var(--color-accent-strong);
 
   --color-success: #16a34a;
   --color-warning: #d97706;
@@ -57,6 +58,7 @@
     --color-accent: #fb923c;        /* orange-400 — lifts on dark */
     --color-accent-strong: #fdba74; /* orange-300 */
     --color-accent-fg: #1a0e00;
+    --primary-fill: var(--color-accent);
 
     --color-success: #34d399;
     --color-warning: #fbbf24;
@@ -86,10 +88,23 @@ h1, h2, h3, h4 {
   font-weight: 600;
 }
 
-/* Anchors inherit color by default; prose links are colored inline. */
-a {
-  color: inherit;
-  text-decoration: none;
+@layer base {
+  a { color: inherit; text-decoration: none; }
+  :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+  ::selection { background: var(--primary-fill); color: var(--color-accent-fg); }
+}
+
+/* Shared launch and playback treatment; each surface controls its density. */
+.primary-action {
+  border-radius: 0.5rem;
+  background-color: var(--primary-fill);
+  color: var(--color-accent-fg);
+  font-weight: 600;
+}
+.primary-action:focus-visible { outline-color: var(--color-fg); }
+.primary-action:hover {
+  background-color: var(--color-fg);
+  color: var(--color-bg);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -568,13 +583,15 @@ a {
   color: var(--color-accent-strong);
 }
 .ftp-control-btn-primary {
-  background-color: var(--color-accent);
-  border-color: var(--color-accent);
+  background-color: var(--primary-fill);
+  border-color: var(--primary-fill);
   color: var(--color-accent-fg);
+  font-weight: 600;
 }
 .ftp-control-btn-primary:hover {
-  background-color: var(--color-accent-strong);
-  border-color: var(--color-accent-strong);
+  background-color: var(--color-fg);
+  color: var(--color-bg);
+  border-color: var(--color-fg);
 }
 
 /* ============================================================
